@@ -309,7 +309,16 @@ function translate(e,dx,dy){switch(e.t){
   if(e.t!=='dim')for(const d of doc.els)if(d.t==='dim'){if(d.a.ref&&d.a.ref.id===e.id){d.a.x+=dx;d.a.y+=dy;}if(d.b.ref&&d.b.ref.id===e.id){d.b.x+=dx;d.b.y+=dy;}}}
 function roundEl(e){for(const k of['cx','cy','x','y','x1','y1','x2','y2'])if(typeof e[k]==='number')e[k]=R(e[k]);if(e.pts)for(const p of e.pts){p[0]=R(p[0]);p[1]=R(p[1]);}if(e.t==='dim'){e.a.x=R(e.a.x);e.a.y=R(e.a.y);e.b.x=R(e.b.x);e.b.y=R(e.b.y);}for(const d of doc.els)if(d.t==='dim'){d.a.x=R(d.a.x);d.a.y=R(d.a.y);d.b.x=R(d.b.x);d.b.y=R(d.b.y);}}
 function rdp(pts,eps){if(pts.length<3)return pts.slice();let md=0,idx=0;const a=pts[0],b=pts[pts.length-1];for(let i=1;i<pts.length-1;i++){const d=segNear(pts[i][0],pts[i][1],a[0],a[1],b[0],b[1]).d;if(d>md){md=d;idx=i;}}if(md<=eps)return[a,b];return rdp(pts.slice(0,idx+1),eps).slice(0,-1).concat(rdp(pts.slice(idx),eps));}
-function simplifyTo(pts,n){let e=2,out=pts;for(let i=0;i<12&&out.length>n;i++){out=rdp(pts,e);e*=1.6;}return out;}
+function simplifyTo(pts,n){let e=.75,out=pts;for(let i=0;i<24&&out.length>n;i++){out=rdp(pts,e);e*=1.3;}return out;}
+/* A freehand stroke counts as a closed outline when it comes back near its start. The reach grows with the size of the shape, and a tail that overshoots the start is trimmed. */
+function closeStroke(raw,k){const n=raw.length,cum=[0];let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  for(let i=0;i<n;i++){const q=raw[i];if(i)cum.push(cum[i-1]+hyp(q[0]-raw[i-1][0],q[1]-raw[i-1][1]));x0=Math.min(x0,q[0]);y0=Math.min(y0,q[1]);x1=Math.max(x1,q[0]);y1=Math.max(y1,q[1]);}
+  const len=cum[n-1],a=raw[0],dist=i=>hyp(raw[i][0]-a[0],raw[i][1]-a[1]);
+  if(n<4||len<50)return{pts:raw,closed:false,len};
+  const tol=Math.min(Math.max(28/k,Math.min(.2*hyp(x1-x0,y1-y0),80/k)),.2*len);
+  let best=n-1;for(let i=n-2;i>0&&len-cum[i]<.15*len;i--)if(dist(i)<dist(best))best=i;
+  if(dist(best)>=tol)return{pts:raw,closed:false,len};
+  return{pts:raw.slice(0,best+1),closed:true,len:cum[best]};}
 function snapPt(p,o){o=o||{};const T=13/view.k;let best=null,bd=T;
   if(o.anch!==false)for(const e of doc.els){if(e.t==='dim')continue;for(const a of anchors(e)){const d=hyp(a.x-p.x,a.y-p.y);if(d<bd){bd=d;best={x:a.x,y:a.y,ref:{id:e.id,n:a.n}};}}}
   if(best)return best;
@@ -428,7 +437,7 @@ function openEditor(focus){const e=elById(sel);if(!e){closeEditor();return;}if(q
   else if(e.t==='pen'&&e.closed)sizes=f('depth','Thick or deep');
   else if(e.t==='dim')sizes='<label class="f"><span>Size</span><span class="inp"><input id="sz-value" data-dim="1" inputmode="decimal" autocomplete="off" value="'+esc(e.value||'')+'" placeholder="Type the size"><i>'+u+'</i></span></label>';
   const title=e.t==='dim'?esc(cap(endName(e.a))+' to '+endName(e.b)):esc(nameOf(e));
-  ed.innerHTML='<div class="ph"><span class="ptag" style="border-color:'+c+';color:'+c+'">'+(e.t==='dim'?'↔':esc(e.tag))+'</span><b>'+title+'</b><span class="sp"></span><button class="btn sm" data-ed="del">Delete</button><button class="btn sm pri" data-ed="done">Done</button></div>'
+  ed.innerHTML='<div class="ph"><span class="ptag" style="border-color:'+c+';color:'+c+'">'+(e.t==='dim'?'↔':esc(e.tag))+'</span><b>'+title+'</b><span class="sp"></span>'+(e.t==='pen'&&e.pts.length>2?'<button class="btn sm" data-ed="shut">'+(e.closed?'Open it':'Close it')+'</button>':'')+'<button class="btn sm" data-ed="del">Delete</button><button class="btn sm pri" data-ed="done">Done</button></div>'
     +(e.t!=='dim'?'<label class="f"><span>What is it?</span><input id="ed-what" autocomplete="off" value="'+esc(e.what||'')+'" placeholder="flange, mounting hole, outer edge"></label><div class="chips" id="ed-chips">'+WHAT.map(w=>'<button class="chip'+(e.what===w?' on':'')+'" data-what="'+w+'">'+w+'</button>').join('')+'</div>':'')
     +(sizes?'<div class="sizes">'+sizes+'</div>':'')
     +'<label class="f"><span>Note</span><textarea id="ed-note" rows="2" placeholder="'+(dict?'Type, or tap the mic and talk':'Type, or use the mic on your keyboard')+'">'+esc(e.note||'')+'</textarea></label>';
@@ -446,6 +455,7 @@ ed.addEventListener('change',()=>commit());
 ed.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&ev.target.tagName==='INPUT'){ev.preventDefault();const ins=$$('.sizes input',ed),i=ins.indexOf(ev.target);if(i>=0&&i<ins.length-1)ins[i+1].focus();else closeEditor();}});
 ed.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;const e=elById(sel);
   if(b.dataset.ed==='done')closeEditor();
+  else if(b.dataset.ed==='shut'){if(e&&e.t==='pen'){e.closed=!e.closed;commit();openEditor();}}
   else if(b.dataset.ed==='del'){if(e)removeEl(e.id);closeEditor();}
   else if(b.dataset.what&&e){e.what=e.what===b.dataset.what?'':b.dataset.what;$('#ed-what').value=e.what;$$('[data-what]',ed).forEach(x=>x.classList.toggle('on',x.dataset.what===e.what));commit();}});
 
@@ -516,7 +526,7 @@ function specText(withProtocol){const u=doc.units,L=[];
     else if(e.t==='circle')s='Item '+e.tag+', circle: center ('+num(e.cx)+', '+num(e.cy)+'), drawn Ø '+num(e.r*2);
     else if(e.t==='box')s='Item '+e.tag+', box: x '+num(e.x)+' to '+num(e.x+e.w)+', y '+num(e.y)+' to '+num(e.y+e.h)+' (drawn '+num(e.w)+' × '+num(e.h)+')';
     else if(e.t==='line')s='Item '+e.tag+', line: ('+num(e.x1)+', '+num(e.y1)+') to ('+num(e.x2)+', '+num(e.y2)+'), drawn length '+num(hyp(e.x2-e.x1,e.y2-e.y1));
-    else s='Item '+e.tag+', freehand '+(e.closed?'closed outline':'open stroke')+' through '+simplifyTo(e.pts,14).map(q=>'('+num(q[0])+', '+num(q[1])+')').join(' ');
+    else s='Item '+e.tag+', freehand '+(e.closed?'closed outline':'open stroke')+' through '+simplifyTo(e.pts,48).map(q=>'('+num(q[0])+', '+num(q[1])+')').join(' ');
     const st=stated(e);s+='. '+(st?'Stated: '+st+'.':e.t==='pen'?'':'No size stated.');
     if(e.what.trim())s+=' It is: '+e.what.trim()+'.';
     if(multi)s+=' Ink: '+INKNAME[e.ink]+'.';
@@ -606,7 +616,7 @@ function moveG(ev){const p=pt(ev);if(!g.moved&&hyp(ev.clientX-g.sx,ev.clientY-g.
   schedule();}
 function endG(){const G=g,d=draft;g=null;draft=null;snapMark=null;let made=null;
   switch(G.tool){
-  case'pen':if(G.moved&&G.pts.length>1){let pts=rdp(G.pts,1/view.k),len=0;for(let i=1;i<pts.length;i++)len+=hyp(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);const a=pts[0],b=pts[pts.length-1];let closed=pts.length>3&&len>50&&hyp(a[0]-b[0],a[1]-b[1])<16/view.k;if(closed){pts=pts.slice(0,-1);if(pts.length<3)closed=false;}if(len>4)made=mk('pen',{pts,closed});}break;
+  case'pen':if(G.moved&&G.pts.length>1){const c=closeStroke(G.pts,view.k);let pts=rdp(c.pts,1/view.k),closed=c.closed;if(closed){const a=pts[0],b=pts[pts.length-1];if(pts.length>3&&hyp(a[0]-b[0],a[1]-b[1])<3/view.k)pts=pts.slice(0,-1);if(pts.length<3)closed=false;}if(c.len>4)made=mk('pen',{pts,closed});}break;
   case'line':if(G.moved&&hyp(d.x2-d.x1,d.y2-d.y1)>=6)made=mk('line',{x1:d.x1,y1:d.y1,x2:d.x2,y2:d.y2});break;
   case'box':if(G.moved&&d.w>=4&&d.h>=4)made=mk('box',{x:d.x,y:d.y,w:d.w,h:d.h});break;
   case'circle':if(G.moved&&d.r>=5)made=mk('circle',{cx:d.cx,cy:d.cy,r:d.r});break;
